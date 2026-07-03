@@ -950,13 +950,12 @@ function renderAlertas(){
     {cls:'aguda',    label:'Desnutrición aguda',    n:aguda.length},
     {cls:'riesgo',   label:'En riesgo',             n:riesgo.length},
     {cls:'adecuado', label:'Adecuado',              n:adecuado.length},
-    {cls:'sin',      label:'Sin medición reciente', n:sin.length},
-    // categorías por IMC (≥5 años): se muestran solo cuando hay al menos un caso
-    {cls:'sev',      label:'Delgadez extrema',      n:delgExt.length,   imc:true},
-    {cls:'global',   label:'Delgadez',              n:delg.length,      imc:true},
-    {cls:'mod',      label:'Sobrepeso',             n:sobrepeso.length, imc:true},
-    {cls:'aguda',    label:'Obesidad',              n:obesidad.length,  imc:true}
-  ].filter(b=>!b.imc || b.n>0);
+    // categorías por IMC (≥5 años)
+    {cls:'sev',      label:'Delgadez extrema',      n:delgExt.length},
+    {cls:'global',   label:'Delgadez',              n:delg.length},
+    {cls:'mod',      label:'Sobrepeso',             n:sobrepeso.length},
+    {cls:'aguda',    label:'Obesidad',              n:obesidad.length}
+  ].filter(b=>b.n>0);   // solo se muestran los estados que tienen registros
   document.getElementById('dist-bars').innerHTML = barras.map(b=>`
     <div class="dist-item">
       <div class="dist-item-top">

@@ -549,7 +549,6 @@
   <nav class="bottom-nav">
     <button class="bn-item active" id="nav-alertas" onclick="go('alertas')" title="Alertas">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-      <span class="nav-badge" id="nav-badge-alertas" style="display:none;">0</span>
     </button>
     <button class="bn-item" id="nav-fichas" onclick="go('fichas')" title="Fichas">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
@@ -967,10 +966,6 @@ function renderAlertas(){
       <div class="dist-track"><div class="dist-fill ${b.cls}" style="width:${pct(b.n)}%"></div></div>
     </div>`).join('');
 
-  const totalAlert = aguda.length+cronica.length+global_.length+riesgo.length+delgExt.length+delg.length+sobrepeso.length+obesidad.length;
-  const nb=document.getElementById('nav-badge-alertas');
-  if(totalAlert>0){nb.style.display='inline-flex';nb.textContent=totalAlert;}else{nb.style.display='none';}
-
   // lista de alertas (excluye adecuados)
   const cont=document.getElementById('alertas-list');
   if(!cont) return; // la sección "Requieren atención" fue removida; solo se muestran las barras
@@ -1018,7 +1013,8 @@ function renderFichasList(){
   if(f.comunidad.length) list=list.filter(n=>f.comunidad.includes(n.Comunidad));
   if(f.sexo.length) list=list.filter(n=>f.sexo.includes(n.Sexo));
   if(f.estado.length) list=list.filter(n=>f.estado.includes(estadoNino(n).estado));
-  list.sort((a,b)=>(a.Nombres||'').localeCompare(b.Nombres||''));
+  // ordenar por comunidad y, dentro de cada una, por nombre; los sin comunidad al final
+  list.sort((a,b)=>((a.Comunidad||'\uffff').localeCompare(b.Comunidad||'\uffff')) || (a.Nombres||'').localeCompare(b.Nombres||''));
   const tbl=document.getElementById('fichas-tbl');
   if(!list.length){tbl.innerHTML='<div class="empty"><div class="empty-icon">🔍</div><div class="empty-title">Sin resultados</div><div class="empty-sub">Ajusta los filtros para ver infantes</div></div>';return;}
   tbl.innerHTML='<div class="tbl-head"><div>Nombre</div><div>Comunidad</div><div>Edad</div><div>Estado</div><div></div></div>'+
@@ -1034,7 +1030,8 @@ function renderInfantes(){
   if(f.comunidad.length) list=list.filter(n=>f.comunidad.includes(n.Comunidad));
   if(f.sexo.length) list=list.filter(n=>f.sexo.includes(n.Sexo));
   if(f.estado.length) list=list.filter(n=>f.estado.includes(estadoNino(n).estado));
-  list.sort((a,b)=>(a.Nombres||'').localeCompare(b.Nombres||''));
+  // ordenar por comunidad y, dentro de cada una, por nombre; los sin comunidad al final
+  list.sort((a,b)=>((a.Comunidad||'\uffff').localeCompare(b.Comunidad||'\uffff')) || (a.Nombres||'').localeCompare(b.Nombres||''));
   document.getElementById('infantes-sub').textContent=list.length+' infante'+(list.length===1?'':'s');
   const tbl=document.getElementById('infantes-tbl');
   if(!list.length){tbl.innerHTML='<div class="empty"><div class="empty-icon">👶</div><div class="empty-title">Sin infantes</div><div class="empty-sub">Agrega el primer registro con el botón +</div></div>';return;}

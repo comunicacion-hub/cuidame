@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Salud360</title>
+<title>CuidaMe</title>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
@@ -713,7 +713,7 @@ const auth = firebase.auth();
 const db   = firebase.firestore();
 auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
 
-const HUB_URL     = 'https://comunicacion-hub.github.io/cuidame/';
+const HUB_URL     = 'https://cuidame.redesconrostro.org';
 const ADMIN_EMAIL = 'comunicacion@redesconrostro.org';
 const SESSION_KEY = 'rcr_hub_session';
 const CACHE_KEY   = 'rcr_salud360_cache';

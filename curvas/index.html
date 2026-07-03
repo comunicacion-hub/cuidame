@@ -716,7 +716,7 @@ const auth = firebase.auth();
 const db   = firebase.firestore();
 auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
 
-const HUB_URL     = 'https://cuidame.redesconrostro.org/';
+const HUB_URL     = 'https://cuidame.redesconrostro.org';
 const ADMIN_EMAIL = 'comunicacion@redesconrostro.org';
 const SESSION_KEY = 'rcr_hub_session';
 const CACHE_KEY   = 'rcr_salud360_cache';
@@ -795,32 +795,50 @@ function edadTexto(meses){
 // Clasificación nutricional según protocolo Juntos Por la Vida
 // zT = Z talla/edad, zP = Z peso/edad
 // Un infante puede tener múltiples estados; mostramos el más grave
-function estadoNutricional(zT, zP, zPT, fueraRango){
-  // si la edad está fuera del rango de las tablas y no hay ningún Z, marcar especial
-  if(fueraRango && zT==null && zP==null && zPT==null) return 'rango';
+// Clasificación por IMC/edad para ≥5 años (protocolo Juntos Por La Vida). Cortes fijos por sexo.
+function estadoIMC(imc, sexo){
+  if(imc==null || isNaN(imc)) return 'sin';
+  if(sexo==='F'){
+    if(imc < 11.8) return 'delgadezext';   // Delgadez extrema: < 11.8
+    if(imc < 12.7) return 'delgadez';       // Delgadez: 11.9 – 12.6
+    if(imc < 18.9) return 'adecuado';       // Adecuado: 12.7 – 18.8
+    if(imc <= 21.4) return 'sobrepeso';     // Sobrepeso: 18.9 – 21.4
+    return 'obesidad';                       // Obesidad: > 21.4
+  }
+  // Niños (M)
+  if(imc < 12.0) return 'delgadezext';       // Delgadez extrema: < 12
+  if(imc < 12.9) return 'delgadez';          // Delgadez: 12.1 – 12.8
+  if(imc < 18.3) return 'adecuado';          // Adecuado: 12.9 – 18.2
+  if(imc <= 20.2) return 'sobrepeso';        // Sobrepeso: 18.3 – 20.2
+  return 'obesidad';                          // Obesidad: > 20.2
+}
+function estadoNutricional(zT, zP, zPT, edad, imc, sexo){
+  // A partir de los 5 años (60 meses) el estado se evalúa por IMC/edad (protocolo Juntos Por La Vida).
+  if(edad!=null && edad>=60 && imc!=null && !isNaN(imc)) return estadoIMC(imc, sexo);
+  // Menores de 5 años: indicadores antropométricos OMS (peso/talla, talla/edad, peso/edad).
   if(zT==null && zP==null && zPT==null) return 'sin';
-  // Desnutrición aguda: peso/talla < -2 DE (la más urgente)
-  if(zPT!=null && zPT < -2) return 'aguda';
-  // Desnutrición crónica: talla/edad < -2 DE
-  if(zT!=null && zT < -2) return 'cronica';
-  // Desnutrición global: peso/edad < -2 DE
-  if(zP!=null && zP < -2) return 'global';
-  // En riesgo: entre -2 y -1.5 DE en cualquier indicador
+  if(zPT!=null && zPT < -2) return 'aguda';        // Desnutrición aguda: peso/talla < -2 DE
+  if(zT!=null && zT < -2) return 'cronica';        // Desnutrición crónica: talla/edad < -2 DE
+  if(zP!=null && zP < -2) return 'global';         // Desnutrición global: peso/edad < -2 DE
   if((zT!=null && zT < -1.5) || (zP!=null && zP < -1.5) || (zPT!=null && zPT < -1.5)) return 'riesgo';
   return 'adecuado';
 }
 function estadoLabel(e){
   return {
+    delgadezext:'Delgadez extrema',
+    delgadez:'Delgadez',
     cronica:'Desnutrición crónica',
     global:'Desnutrición global',
     aguda:'Desnutrición aguda',
     riesgo:'En riesgo',
     adecuado:'Adecuado',
+    sobrepeso:'Sobrepeso',
+    obesidad:'Obesidad',
     sin:'Sin dato'
   }[e]||'—';
 }
 function estadoCSS(e){
-  return {cronica:'sev',global:'global',aguda:'aguda',riesgo:'riesgo',adecuado:'adecuado',sin:'sin'}[e]||'sin';
+  return {delgadezext:'sev',delgadez:'global',cronica:'sev',global:'global',aguda:'aguda',riesgo:'riesgo',adecuado:'adecuado',sobrepeso:'mod',obesidad:'aguda',sin:'sin'}[e]||'sin';
 }
 
 // ════════════ CACHE / SESSION ════════════
@@ -890,7 +908,9 @@ function estadoNino(n){
   if(zT==null && um.Z_Talla_Edad!=null && um.Z_Talla_Edad!=='' && !isNaN(parseFloat(um.Z_Talla_Edad))) zT=parseFloat(um.Z_Talla_Edad);
   if(zP==null && um.Z_Peso_Edad!=null && um.Z_Peso_Edad!=='' && !isNaN(parseFloat(um.Z_Peso_Edad))) zP=parseFloat(um.Z_Peso_Edad);
   // Si la edad supera el rango de las tablas de peso (>120m) pero sí hay talla, igual clasifica por talla.
-  let estado = estadoNutricional(zT, zP, zPT);
+  // A partir de los 5 años el estado se evalúa por IMC (dentro de estadoNutricional).
+  const imc = (!isNaN(numCO(um.Peso_kg)) && !isNaN(numCO(um.Talla_cm))) ? calcIMC(numCO(um.Peso_kg), numCO(um.Talla_cm)) : null;
+  let estado = estadoNutricional(zT, zP, zPT, edad, imc, n.Sexo);
   return {estado,zT,zP,zPT,um,sinReciente,edad};
 }
 function gradColor(name){
@@ -915,6 +935,11 @@ function renderAlertas(){
   const riesgo   = estados.filter(e=>e.estado==='riesgo');
   const adecuado = estados.filter(e=>e.estado==='adecuado');
   const sin      = estados.filter(e=>e.estado==='sin');
+  // estados por IMC (≥5 años)
+  const delgExt   = estados.filter(e=>e.estado==='delgadezext');
+  const delg      = estados.filter(e=>e.estado==='delgadez');
+  const sobrepeso = estados.filter(e=>e.estado==='sobrepeso');
+  const obesidad  = estados.filter(e=>e.estado==='obesidad');
   const total = all.length || 1;
 
   // panel de distribución
@@ -926,8 +951,13 @@ function renderAlertas(){
     {cls:'aguda',    label:'Desnutrición aguda',    n:aguda.length},
     {cls:'riesgo',   label:'En riesgo',             n:riesgo.length},
     {cls:'adecuado', label:'Adecuado',              n:adecuado.length},
-    {cls:'sin',      label:'Sin medición reciente', n:sin.length}
-  ];
+    {cls:'sin',      label:'Sin medición reciente', n:sin.length},
+    // categorías por IMC (≥5 años): se muestran solo cuando hay al menos un caso
+    {cls:'sev',      label:'Delgadez extrema',      n:delgExt.length,   imc:true},
+    {cls:'global',   label:'Delgadez',              n:delg.length,      imc:true},
+    {cls:'mod',      label:'Sobrepeso',             n:sobrepeso.length, imc:true},
+    {cls:'aguda',    label:'Obesidad',              n:obesidad.length,  imc:true}
+  ].filter(b=>!b.imc || b.n>0);
   document.getElementById('dist-bars').innerHTML = barras.map(b=>`
     <div class="dist-item">
       <div class="dist-item-top">
@@ -937,7 +967,7 @@ function renderAlertas(){
       <div class="dist-track"><div class="dist-fill ${b.cls}" style="width:${pct(b.n)}%"></div></div>
     </div>`).join('');
 
-  const totalAlert = cronica.length+global_.length+riesgo.length;
+  const totalAlert = aguda.length+cronica.length+global_.length+riesgo.length+delgExt.length+delg.length+sobrepeso.length+obesidad.length;
   const nb=document.getElementById('nav-badge-alertas');
   if(totalAlert>0){nb.style.display='inline-flex';nb.textContent=totalAlert;}else{nb.style.display='none';}
 
@@ -1105,7 +1135,7 @@ function renderHistorial(){
   body.innerHTML=ms.map(m=>{
     const cls=v=>v==null||isNaN(v)?'':v<-3?'z-sev':v<-2?'z-mod':'z-ok';
     const id=m.ID_Medicion;
-    const est=estadoNutricional(m._zt, m._zp, m._zpt);
+    const est=estadoNutricional(m._zt, m._zp, m._zpt, m._edad, calcIMC(m._peso, m._talla), currentFicha.Sexo);
     return `<div class="hist-row">
       <div style="font-weight:600;">${fmtFecha(m.Fecha)}</div>
       <div class="col-txt">${m._edad!=null?edadTexto(m._edad):'—'}</div>
@@ -1136,7 +1166,7 @@ async function drawCurves(){
   if(edadActual!=null && edadActual>=60){
     if(wrapImc) wrapImc.style.display='';
     if(grid) grid.classList.remove('curves-2');
-    const ptsImc = ms.filter(m=>m._edad!=null && m._edad>=61 && !isNaN(m._peso) && !isNaN(m._talla))
+    const ptsImc = ms.filter(m=>m._edad!=null && m._edad>=60 && !isNaN(m._peso) && !isNaN(m._talla))
                      .map(m=>({x:m._edad,y:Math.round(calcIMC(m._peso,m._talla)*10)/10,fecha:m.Fecha}));
     buildCurve('curve-imc', LMS_IMC, sexo, ptsImc, 'kg/m²');
   } else {
@@ -1233,11 +1263,24 @@ function buildCurve(canvasId, tabla, sexo, puntos, unidad){
   const mesesTabla=Object.keys(tabla[sexo]).map(Number);
   const minTabla=Math.min(...mesesTabla);
   const maxTabla=Math.max(...mesesTabla);
-  // edad máxima del niño (con margen), limitada por la tabla
-  const edadMax=Math.max(...puntos.map(p=>p.x||0), minTabla+12);
-  const topMes=Math.min(maxTabla, Math.max(minTabla+60, Math.ceil(edadMax)+3));
-  const meses=[]; for(let m=minTabla;m<=topMes;m++){ if(tabla[sexo][m]) meses.push(m); }
-  const lineZ=(z)=>meses.map(m=>({x:m,y:Math.round(valFromZ(z,m,sexo,tabla)*10)/10}));
+  // rango del eje X calibrado según los datos reales del niño (no un ancho fijo).
+  // Para IMC la ventana mínima es más corta que en talla/peso: si no, un niño de 5 años
+  // con un solo punto quedaría pegado al borde con medio eje vacío.
+  const esIMC = unidad==='kg/m²';
+  const spanMin = esIMC ? 24 : 60;
+  const xs = puntos.filter(p=>!isNaN(p.x)&&!isNaN(p.y)).map(p=>p.x);
+  const minPunto = xs.length ? Math.floor(Math.min(...xs)) : minTabla;
+  const maxPunto = xs.length ? Math.ceil(Math.max(...xs))  : minTabla;
+  // el eje puede arrancar 1 mes antes del inicio de la tabla si hay un punto ahí (ej. 60m con tabla desde 61)
+  // Talla/Peso arrancan en el inicio de su tabla (trayectoria desde el nacimiento). IMC arranca
+  // cerca del primer dato del niño con un pequeño margen: así no queda medio eje vacío ni con un
+  // niño de 5 años (1 punto al inicio) ni con un adolescente que ingresa tarde al sistema.
+  const minX = esIMC ? Math.max(0, Math.min(minPunto - 2, maxTabla - spanMin)) : minTabla;
+  const topMes = Math.min(maxTabla, Math.max(minX + spanMin, maxPunto + 6));
+  // meses del trazo de referencia; clamp al rango real de la tabla (el mes 60 usa la fila 61, sin hueco)
+  const clampMes=(m)=>Math.min(maxTabla, Math.max(minTabla, m));
+  const meses=[]; for(let m=minX;m<=topMes;m++){ meses.push(m); }
+  const lineZ=(z)=>meses.map(m=>({x:m,y:Math.round(valFromZ(z,clampMes(m),sexo,tabla)*10)/10}));
   const ref=(label,z,color,dash)=>({label,data:lineZ(z),borderColor:color,borderWidth:1.5,borderDash:dash,pointRadius:0,fill:false,tension:0.4});
   // título de la tabla según el indicador y sexo
   const sexoTxt = sexo==='F' ? 'niñas' : 'niños';
@@ -1257,7 +1300,7 @@ function buildCurve(canvasId, tabla, sexo, puntos, unidad){
       plugins:{legend:{display:true,position:'bottom',labels:{boxWidth:18,font:{family:'Outfit',size:11},usePointStyle:true,padding:12}},
         tooltip:{callbacks:{title:(it)=>'Edad: '+edadTexto(it[0].parsed.x),label:(it)=>it.dataset.label+': '+it.parsed.y+' '+unidad}}},
       scales:{
-        x:{type:'linear',min:minTabla,max:topMes,title:{display:true,text:'Edad (meses)',font:{family:'Outfit',size:11}},ticks:{font:{family:'Outfit',size:10},stepSize:(topMes-minTabla)>72?12:6}},
+        x:{type:'linear',min:minX,max:topMes,title:{display:true,text:'Edad (meses)',font:{family:'Outfit',size:11}},ticks:{font:{family:'Outfit',size:10},stepSize:(topMes-minX)>72?12:6}},
         y:{title:{display:true,text:unidad==='cm'?'Talla (cm)':unidad==='kg'?'Peso (kg)':'IMC (kg/m²)',font:{family:'Outfit',size:11}},ticks:{font:{family:'Outfit',size:10}}}
       }
     }
@@ -1324,7 +1367,7 @@ function abrirFichaDesdeVer(){
 function verMedicion(id){
   const m=mediciones.find(x=>String(x.ID_Medicion)===String(id)); if(!m||!currentFicha) return;
   const nm=normalizarMedicion(m);
-  const est=estadoNutricional(nm._zt, nm._zp, nm._zpt);
+  const est=estadoNutricional(nm._zt, nm._zp, nm._zpt, nm._edad, calcIMC(nm._peso, nm._talla), currentFicha.Sexo);
   document.getElementById('vm-sub').textContent=currentFicha.Nombres||'';
   document.getElementById('vm-fecha').textContent=fmtFecha(m.Fecha);
   document.getElementById('vm-edad').textContent=nm._edad!=null?edadTexto(nm._edad):'—';

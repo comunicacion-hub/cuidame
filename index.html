@@ -73,9 +73,9 @@
   .mod-card.inactivo{opacity:0.55;cursor:default;}
   .mod-card.inactivo:hover{transform:none;box-shadow:var(--shadow);}
   .mod-emoji{font-size:34px;line-height:1;margin-bottom:auto;}
-  .mod-name{font-size:21px;font-weight:700;letter-spacing:-0.4px;line-height:1.2;margin-top:18px;}
+  .mod-name{font-size:21px;font-weight:700;letter-spacing:-0.4px;line-height:1.2;}
   .mod-desc{font-size:13px;color:var(--text-muted);margin-top:6px;}
-  .mod-bar{height:4px;border-radius:3px;background:var(--grad-teal);margin-top:18px;width:100%;transform-origin:left;transition:transform 0.25s;}
+  .mod-bar{height:4px;border-radius:3px;background:var(--grad-teal);margin-top:auto;width:100%;transform-origin:left;transition:transform 0.25s;}
   .mod-card:hover .mod-bar{transform:scaleX(1.0);}
   .mod-soon{position:absolute;top:18px;right:18px;font-size:10px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;background:#eef2f5;color:#8a979d;padding:4px 10px;border-radius:20px;}
 
@@ -154,18 +154,17 @@
   <div class="login-blob" style="width:420px;height:420px;background:radial-gradient(#0BC3FF,#18AE97);top:-120px;left:-100px;"></div>
   <div class="login-blob" style="width:340px;height:340px;background:radial-gradient(#9FDA60,#F5AD21);bottom:-100px;right:-80px;opacity:0.35;"></div>
   <div class="login-card">
-    <div class="login-logo" id="login-logo"></div>
     <div class="login-title">CuidaMe</div>
     <div id="login-loading">
       <div class="spinner"></div>
       <div style="color:var(--text-muted);font-size:14px;margin-top:-18px;">Verificando sesión…</div>
     </div>
     <div class="gbtn-wrap" id="gbtn-wrap" style="display:none;">
-      <button class="gbtn-fallback" id="gbtn-login" onclick="startLogin()">Iniciar sesión con
-        <svg width="20" height="20" viewBox="0 0 48 48"><path fill="#4285F4" d="M45.12 24.5c0-1.56-.14-3.06-.4-4.5H24v8.51h11.84c-.51 2.75-2.06 5.08-4.39 6.64v5.52h7.11c4.16-3.83 6.56-9.47 6.56-16.17z"/><path fill="#34A853" d="M24 46c5.94 0 10.92-1.97 14.56-5.33l-7.11-5.52c-1.97 1.32-4.49 2.1-7.45 2.1-5.73 0-10.58-3.87-12.31-9.07H4.34v5.7C7.96 41.07 15.4 46 24 46z"/><path fill="#FBBC05" d="M11.69 28.18C11.25 26.86 11 25.45 11 24s.25-2.86.69-4.18v-5.7H4.34C2.85 17.09 2 20.45 2 24s.85 6.91 2.34 9.88l7.35-5.7z"/><path fill="#EA4335" d="M24 10.75c3.23 0 6.13 1.11 8.41 3.29l6.31-6.31C34.91 4.18 29.93 2 24 2 15.4 2 7.96 6.93 4.34 14.12l7.35 5.7c1.73-5.2 6.58-9.07 12.31-9.07z"/></svg>
+      <button class="gbtn-fallback" id="gbtn-login" onclick="startLogin()" title="Iniciar sesión con Google" aria-label="Iniciar sesión con Google">
+        <svg width="22" height="22" viewBox="0 0 48 48"><path fill="#4285F4" d="M45.12 24.5c0-1.56-.14-3.06-.4-4.5H24v8.51h11.84c-.51 2.75-2.06 5.08-4.39 6.64v5.52h7.11c4.16-3.83 6.56-9.47 6.56-16.17z"/><path fill="#34A853" d="M24 46c5.94 0 10.92-1.97 14.56-5.33l-7.11-5.52c-1.97 1.32-4.49 2.1-7.45 2.1-5.73 0-10.58-3.87-12.31-9.07H4.34v5.7C7.96 41.07 15.4 46 24 46z"/><path fill="#FBBC05" d="M11.69 28.18C11.25 26.86 11 25.45 11 24s.25-2.86.69-4.18v-5.7H4.34C2.85 17.09 2 20.45 2 24s.85 6.91 2.34 9.88l7.35-5.7z"/><path fill="#EA4335" d="M24 10.75c3.23 0 6.13 1.11 8.41 3.29l6.31-6.31C34.91 4.18 29.93 2 24 2 15.4 2 7.96 6.93 4.34 14.12l7.35 5.7c1.73-5.2 6.58-9.07 12.31-9.07z"/></svg>
       </button>
     </div>
-    <div class="login-foot">Una <b>app</b> de <b>Redes Con Rostro</b></div>
+    <div class="login-foot">Una app de Redes Con Rostro</div>
   </div>
 </div>
 
@@ -173,7 +172,6 @@
 <div id="hub">
   <div class="topbar">
     <div class="tb-brand">
-      <div class="tb-logo" id="tb-logo"></div>
       <div class="tb-name">CuidaMe</div>
     </div>
     <div class="tb-right">
@@ -426,7 +424,6 @@ function renderModulos(){
     const soon=!tieneURL;
     return `<div class="mod-card${soon?' inactivo':''}" ${tieneURL?`onclick="abrirModulo('${encodeURIComponent(m.URL)}')"`:''}>
       ${soon?'<span class="mod-soon">Próximamente</span>':''}
-      <div class="mod-emoji">${esc(m.Emoji)||'📦'}</div>
       <div class="mod-name">${esc(m.Nombre)||'Módulo'}</div>
       <div class="mod-desc">${esc(m.Descripcion)||''}</div>
       <div class="mod-bar"></div>
@@ -613,10 +610,6 @@ function mostrarLogin(){
   try{document.getElementById('gbtn-wrap').style.display='block';}catch(e){}
 }
 window.addEventListener('load',()=>{
-  try{
-    document.getElementById('login-logo').innerHTML=logoSVG(120);
-    document.getElementById('tb-logo').innerHTML=logoSVG(44);
-  }catch(e){}
   // Guardar URL de retorno si vino de un módulo
   try{
     const ref=document.referrer;

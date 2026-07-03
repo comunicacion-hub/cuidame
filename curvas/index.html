@@ -294,6 +294,9 @@
   .curves-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;}
   @media(max-width:1100px){.curves-grid{grid-template-columns:1fr 1fr;}}
   @media(max-width:768px){.curves-grid{grid-template-columns:1fr;}}
+  /* cuando la curva IMC está oculta (menores de 5 años) el grid vuelve a 2 columnas */
+  .curves-grid.curves-2{grid-template-columns:1fr 1fr;}
+  @media(max-width:768px){.curves-grid.curves-2{grid-template-columns:1fr;}}
   @media(max-width:768px){.ficha-detail-inner{gap:24px;}.curve-wrap{padding:18px 14px;border-radius:20px;}.curve-canvas-box{height:260px;}.hist-section-title{font-size:16px;}}
 
   .hist-wrap{background:var(--surface);border-radius:24px;box-shadow:var(--shadow);overflow:hidden;}
@@ -713,7 +716,7 @@ const auth = firebase.auth();
 const db   = firebase.firestore();
 auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
 
-const HUB_URL     = 'https://cuidame.redesconrostro.org';
+const HUB_URL     = 'https://cuidame.redesconrostro.org/';
 const ADMIN_EMAIL = 'comunicacion@redesconrostro.org';
 const SESSION_KEY = 'rcr_hub_session';
 const CACHE_KEY   = 'rcr_salud360_cache';
@@ -841,6 +844,7 @@ function activoFlag(v){ if(v===false) return false; const s=String(v).trim().toL
 function enterApp(){
   document.getElementById('login-screen').style.display='none';
   document.getElementById('app').style.display='block';
+  navReady();
   const hoy=new Date().toLocaleDateString('es-EC',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
   document.getElementById('today-date').textContent=hoy.charAt(0).toUpperCase()+hoy.slice(1);
   const c=loadCache();
@@ -1050,8 +1054,12 @@ async function ensureChart(){
   return chartLibLoading;
 }
 function abrirFicha(id){
+  if(!renderFichaDetalle(id)) return;
+  navOpen('ficha-detail', backToFichasVisual);
+}
+function renderFichaDetalle(id){
   go('fichas');
-  const n=ninos.find(x=>x.ID_Niño===id); if(!n) return;
+  const n=ninos.find(x=>x.ID_Niño===id); if(!n) return false;
   currentFicha=n;
   document.getElementById('fichas-list-view').style.display='none';
   document.getElementById('ficha-detail-view').style.display='block';
@@ -1062,11 +1070,17 @@ function abrirFicha(id){
   document.getElementById('fd-meta').textContent=`${sexoTxt} · ${n.Comunidad||'—'} · Nac. ${fmtFecha(n.Fecha_Nacimiento)}`;
   renderHistorial();
   drawCurves();
+  return true;
 }
-function backToFichas(){
+// cierre VISUAL de la vista detalle (lo invoca el gestor de navegación)
+function backToFichasVisual(){
   document.getElementById('ficha-detail-view').style.display='none';
   document.getElementById('fichas-list-view').style.display='block';
   currentFicha=null;
+}
+// botón "atrás" dentro de la app → delega en el historial para mantener todo sincronizado
+function backToFichas(){
+  navClose('ficha-detail');
 }
 function medicionesDe(id){return mediciones.filter(m=>m.ID_Niño===id).sort((a,b)=>new Date(a.Fecha)-new Date(b.Fecha));}
 // Completa edad y Z si faltan en el Sheet (mediciones viejas), recalculando en el front
@@ -1114,11 +1128,22 @@ async function drawCurves(){
   const ms=medicionesDe(n.ID_Niño).map(normalizarMedicion);
   buildCurve('curve-talla', LMS_TALLA, sexo, ms.map(m=>({x:m._edad,y:m._talla,fecha:m.Fecha})), 'cm');
   buildCurve('curve-peso', LMS_PESO, sexo, ms.map(m=>({x:m._edad,y:m._peso,fecha:m.Fecha})), 'kg');
-  // IMC/Edad: solo desde los 61 meses (5 años), que es donde arranca la referencia OMS 2007.
-  // Antes de esa edad la desnutrición aguda ya se cubre con Peso/Talla (calcZpt).
-  const ptsImc = ms.filter(m=>m._edad!=null && m._edad>=61 && !isNaN(m._peso) && !isNaN(m._talla))
-                   .map(m=>({x:m._edad,y:Math.round(calcIMC(m._peso,m._talla)*10)/10,fecha:m.Fecha}));
-  buildCurve('curve-imc', LMS_IMC, sexo, ptsImc, 'kg/m²');
+  // IMC/Edad: la referencia OMS 2007 aplica desde los 5 años. La curva completa se OCULTA
+  // para menores de 5 años (antes de esa edad la desnutrición aguda se evalúa con Peso/Talla).
+  const edadActual = edadMeses(n.Fecha_Nacimiento, new Date());
+  const wrapImc = document.getElementById('curve-imc').closest('.curve-wrap');
+  const grid = document.querySelector('.curves-grid');
+  if(edadActual!=null && edadActual>=60){
+    if(wrapImc) wrapImc.style.display='';
+    if(grid) grid.classList.remove('curves-2');
+    const ptsImc = ms.filter(m=>m._edad!=null && m._edad>=61 && !isNaN(m._peso) && !isNaN(m._talla))
+                     .map(m=>({x:m._edad,y:Math.round(calcIMC(m._peso,m._talla)*10)/10,fecha:m.Fecha}));
+    buildCurve('curve-imc', LMS_IMC, sexo, ptsImc, 'kg/m²');
+  } else {
+    if(wrapImc) wrapImc.style.display='none';
+    if(grid) grid.classList.add('curves-2');
+    if(charts['curve-imc']){ charts['curve-imc'].destroy(); delete charts['curve-imc']; }
+  }
 }
 // descarga el gráfico como PNG en alta resolución (3x, calidad de impresión).
 // Redibuja el chart nítido a esa resolución (no reescala), añade título y fechas verticales.
@@ -1289,7 +1314,13 @@ function verInfante(id){
   document.getElementById('vi-ultima').textContent=est.um?fmtFecha(est.um.Fecha):'Sin mediciones';
   openModal('m-ver-infante');
 }
-function abrirFichaDesdeVer(){closeModal('m-ver-infante');if(verInfanteId)abrirFicha(verInfanteId);}
+function abrirFichaDesdeVer(){
+  const id=verInfanteId;
+  // el modal "ver infante" es transitorio: lo reemplazamos por la vista detalle en la MISMA
+  // entrada de historial, de modo que "atrás" desde el detalle vuelva a la lista, no al modal.
+  navReplace('m-ver-infante','ficha-detail',backToFichasVisual);
+  if(id) renderFichaDetalle(id);
+}
 function verMedicion(id){
   const m=mediciones.find(x=>String(x.ID_Medicion)===String(id)); if(!m||!currentFicha) return;
   const nm=normalizarMedicion(m);
@@ -1549,10 +1580,42 @@ function go(screen){
   document.getElementById('nav-'+screen).classList.add('active');
   window.scrollTo(0,0);
 }
-function openModal(id){document.getElementById(id).classList.add('open');document.body.style.overflow='hidden';}
-function closeModal(id){document.getElementById(id).classList.remove('open');document.body.style.overflow='';}
+function openModal(id){document.getElementById(id).classList.add('open');document.body.style.overflow='hidden';navOpen(id,()=>{document.getElementById(id).classList.remove('open');if(!document.querySelector('.modal-overlay.open'))document.body.style.overflow='';});}
+function closeModal(id){navClose(id);}
 function askConfirm(title,msg,cb){document.getElementById('cf-title').textContent=title;document.getElementById('cf-msg').textContent=msg;confirmCb=cb;openModal('m-confirm');}
 function confirmAction(){if(confirmCb)confirmCb();closeModal('m-confirm');}
+
+// ════════════ NAVEGACIÓN / BOTÓN ATRÁS DEL NAVEGADOR ════════════
+// Cada capa navegable (modal o vista de detalle) se registra como una entrada del historial.
+// Así el botón "atrás" del navegador cierra esa capa en lugar de salir de toda la app.
+const navStack=[];          // pila LIFO de capas abiertas: {id, close}
+let navSuppress=0;          // popstate a ignorar (los que dispara un cierre manual ya aplicado)
+function navReady(){ history.replaceState({navRoot:true},''); }
+function navOpen(id, closeFn){
+  navStack.push({id, close:closeFn});
+  history.pushState({navDepth:navStack.length},'');
+}
+// Cierre manual (botón ✕ / Cancelar / tras completar una acción).
+function navClose(id){
+  const idx=navStack.map(l=>l.id).lastIndexOf(id);
+  if(idx===-1) return; // no rastreada: nada que hacer
+  const removed=navStack.splice(idx);           // normalmente 1; si hay capas encima, también
+  removed.reverse().forEach(l=>l.close());       // cierre visual
+  navSuppress+=removed.length;
+  history.go(-removed.length);                    // consume las entradas; el popstate se ignora
+}
+// Reemplazo de capa (cerrar una y abrir otra sin cambiar la profundidad del historial).
+function navReplace(oldId, newId, closeFn){
+  const idx=navStack.map(l=>l.id).lastIndexOf(oldId);
+  if(idx!==-1){ navStack[idx].close(); navStack.splice(idx,1); }
+  navStack.push({id:newId, close:closeFn});
+  history.replaceState({navDepth:navStack.length},'');
+}
+window.addEventListener('popstate',function(){
+  if(navSuppress>0){ navSuppress--; return; }     // fue un cierre manual ya aplicado
+  const layer=navStack.pop();                      // botón atrás real → cierra la capa superior
+  if(layer) layer.close();
+});
 
 function irAlHub(){const s=document.getElementById('login-sub');if(s)s.textContent='Redirigiendo al inicio de sesión…';window.location.href=HUB_URL;}
 function doLogout(){clearSession();auth.signOut().finally(()=>{window.location.href=HUB_URL;});}

@@ -134,6 +134,10 @@
   .dist-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:20px;flex-wrap:wrap;}
   .dist-title{font-size:17px;font-weight:700;color:var(--text);}
   .dist-total{font-size:14px;color:var(--text-muted);font-weight:600;}
+  .dist-dot.cronglob{background:#A30D3C;}
+  .dist-fill.cronglob{background:linear-gradient(135deg,#7A0A2E,#C2185B);}
+  .dist-dci{font-size:13px;color:#8c0a32;background:rgba(163,13,60,0.06);border:1px solid rgba(163,13,60,0.15);border-radius:10px;padding:8px 12px;margin-bottom:14px;}
+  .dist-dci b{font-weight:700;}
   .dist-bars{display:flex;flex-direction:column;gap:18px;}
   .dist-item{display:flex;flex-direction:column;gap:7px;}
   .dist-item-top{display:flex;align-items:center;justify-content:space-between;gap:10px;}
@@ -236,6 +240,8 @@
   .badge-mod::before{background:#F5AD21;}
   .badge-sev{background:rgba(255,55,111,0.1);color:#d11e54;border:1px solid rgba(255,55,111,0.25);}
   .badge-sev::before{background:#FF376F;}
+  .badge-cronglob{background:rgba(150,10,50,0.1);color:#8c0a32;border:1px solid rgba(150,10,50,0.3);}
+  .badge-cronglob::before{background:#A30D3C;}
   .badge-global{background:rgba(255,120,0,0.1);color:#c45c00;border:1px solid rgba(255,120,0,0.25);}
   .badge-global::before{background:#FF7800;}
   .badge-aguda{background:rgba(180,0,255,0.08);color:#8b00cc;border:1px solid rgba(180,0,255,0.2);}
@@ -254,6 +260,7 @@
   .alert-card{padding:22px;border-radius:24px;background:var(--surface);box-shadow:var(--shadow);transition:transform 0.18s,box-shadow 0.18s;cursor:pointer;display:flex;flex-direction:column;gap:14px;position:relative;overflow:hidden;}
   .alert-card::before{content:'';position:absolute;top:0;left:0;right:0;height:4px;}
   .alert-card.cronica::before,.alert-card.sev::before{background:var(--grad-e);}
+  .alert-card.cronicaglobal::before{background:linear-gradient(135deg,#7A0A2E,#C2185B);}
   .alert-card.global::before{background:linear-gradient(135deg,#FF7800,#FFB347);}
   .alert-card.aguda::before{background:linear-gradient(135deg,#B400FF,#D87BFF);}
   .alert-card.riesgo::before{background:var(--grad-d);}
@@ -817,6 +824,7 @@ function estadoNutricional(zT, zP, zPT, edad, imc, sexo){
   // Menores de 5 años: indicadores antropométricos OMS (peso/talla, talla/edad, peso/edad).
   if(zT==null && zP==null && zPT==null) return 'sin';
   if(zPT!=null && zPT < -2) return 'aguda';        // Desnutrición aguda: peso/talla < -2 DE
+  if(zT!=null && zT < -2 && zP!=null && zP < -2) return 'cronicaglobal'; // Crónica y global: talla/edad < -2 DE y peso/edad < -2 DE
   if(zT!=null && zT < -2) return 'cronica';        // Desnutrición crónica: talla/edad < -2 DE
   if(zP!=null && zP < -2) return 'global';         // Desnutrición global: peso/edad < -2 DE
   if((zT!=null && zT < -1.5) || (zP!=null && zP < -1.5) || (zPT!=null && zPT < -1.5)) return 'riesgo';
@@ -827,6 +835,7 @@ function estadoLabel(e){
     delgadezext:'Delgadez extrema',
     delgadez:'Delgadez',
     cronica:'Desnutrición crónica',
+    cronicaglobal:'Desnutrición crónica y global',
     global:'Desnutrición global',
     aguda:'Desnutrición aguda',
     riesgo:'En riesgo',
@@ -837,7 +846,7 @@ function estadoLabel(e){
   }[e]||'—';
 }
 function estadoCSS(e){
-  return {delgadezext:'sev',delgadez:'global',cronica:'sev',global:'global',aguda:'aguda',riesgo:'riesgo',adecuado:'adecuado',sobrepeso:'mod',obesidad:'aguda',sin:'sin'}[e]||'sin';
+  return {delgadezext:'sev',delgadez:'global',cronica:'sev',cronicaglobal:'cronglob',global:'global',aguda:'aguda',riesgo:'riesgo',adecuado:'adecuado',sobrepeso:'mod',obesidad:'aguda',sin:'sin'}[e]||'sin';
 }
 
 // ════════════ CACHE / SESSION ════════════
@@ -930,6 +939,7 @@ function renderAlertas(){
   const estados = all.map(n=>({n,...estadoNino(n)}));
   const aguda    = estados.filter(e=>e.estado==='aguda');
   const cronica = estados.filter(e=>e.estado==='cronica');
+  const cronglob = estados.filter(e=>e.estado==='cronicaglobal');
   const global_  = estados.filter(e=>e.estado==='global');
   const riesgo   = estados.filter(e=>e.estado==='riesgo');
   const adecuado = estados.filter(e=>e.estado==='adecuado');
@@ -945,6 +955,7 @@ function renderAlertas(){
   document.getElementById('dist-total').textContent = all.length+(all.length===1?' infante':' infantes');
   const pct = n => Math.round(n/total*100);
   const barras = [
+    {cls:'cronglob', label:'Desnutrición crónica y global', n:cronglob.length},
     {cls:'sev',      label:'Desnutrición crónica',  n:cronica.length},
     {cls:'global',   label:'Desnutrición global',   n:global_.length},
     {cls:'aguda',    label:'Desnutrición aguda',    n:aguda.length},
@@ -956,7 +967,13 @@ function renderAlertas(){
     {cls:'mod',      label:'Sobrepeso',             n:sobrepeso.length},
     {cls:'aguda',    label:'Obesidad',              n:obesidad.length}
   ].filter(b=>b.n>0);   // solo se muestran los estados que tienen registros
-  document.getElementById('dist-bars').innerHTML = barras.map(b=>`
+  // Total con DCI: cada niño aparece en una sola barra (la más grave), así que la DCI se cuenta aparte:
+  // todos los menores de 5 años con Z talla/edad < -2, aunque su barra sea "aguda" o "crónica y global".
+  // El porcentaje se calcula sobre los menores de 5 años con medición (a los mayores no se les evalúa DCI).
+  const menores5 = estados.filter(e=>e.edad!=null && e.edad<60);
+  const nDCI = menores5.filter(e=>e.zT!=null && e.zT<-2).length;
+  const dciHtml = nDCI ? `<div class="dist-dci"><b>Total con DCI: ${Math.round(nDCI/menores5.length*100)}% · ${nDCI} de ${menores5.length}</b> menores de 5 años con medición (talla/edad &lt; −2 DE; incluye a los que aparecen como crónica y global o aguda)</div>` : '';
+  document.getElementById('dist-bars').innerHTML = dciHtml + barras.map(b=>`
     <div class="dist-item">
       <div class="dist-item-top">
         <div class="dist-item-label"><span class="dist-dot ${b.cls}"></span>${b.label}</div>
@@ -972,7 +989,7 @@ function renderAlertas(){
   const f=activeFilters.alertas;
   if(f.comunidad.length) lista=lista.filter(e=>f.comunidad.includes(e.n.Comunidad));
   if(f.tipo.length) lista=lista.filter(e=>f.tipo.includes(e.estado));
-  const ord={cronica:0,global:1,riesgo:2,sin:3};
+  const ord={cronicaglobal:0,cronica:1,global:2,riesgo:3,sin:4};
   lista.sort((a,b)=>(ord[a.estado]??9)-(ord[b.estado]??9));
 
   if(!lista.length){cont.innerHTML='<div class="empty"><div class="empty-icon">✅</div><div class="empty-title">Sin alertas</div><div class="empty-sub">Todos los infantes están en estado adecuado.</div></div>';cont.className='';return;}
@@ -1544,6 +1561,7 @@ function openDrawer(ctx){
     html+=drawerSection('Sexo',[filterOpt('sexo','M','Niño',f.sexo.includes('M')),filterOpt('sexo','F','Niña',f.sexo.includes('F'))]);
     html+=drawerSection('Estado nutricional',[
       filterOpt('estado','aguda','Desnutrición aguda',f.estado.includes('aguda')),
+      filterOpt('estado','cronicaglobal','Desnutrición crónica y global',f.estado.includes('cronicaglobal')),
       filterOpt('estado','cronica','Desnutrición crónica',f.estado.includes('cronica')),
       filterOpt('estado','global','Desnutrición global',f.estado.includes('global')),
       filterOpt('estado','riesgo','En riesgo',f.estado.includes('riesgo')),

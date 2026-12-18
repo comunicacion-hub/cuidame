@@ -7,7 +7,7 @@
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:'Segoe UI',Arial,sans-serif;background:linear-gradient(135deg,#e8f4fd,#eef0ff,#e8faf7);min-height:100vh;padding:24px 16px;}
-  .card{background:#fff;border-radius:20px;padding:32px;max-width:780px;margin:0 auto;box-shadow:0 4px 24px #0001;}
+  .card{background:#fff;border-radius:20px;padding:32px;max-width:980px;margin:0 auto;box-shadow:0 4px 24px #0001;}
   h1{font-size:22px;color:#0b7285;margin-bottom:4px;}
   .sub{color:#888;font-size:14px;margin-bottom:28px;}
   .step{display:flex;gap:14px;align-items:flex-start;margin-bottom:20px;padding:16px;border-radius:14px;background:#f8fcff;border:1px solid #e0f0f8;}
@@ -40,6 +40,14 @@
   .log-ok{color:#1a7a4a;}
   .log-err{color:#c0392b;}
   .log-info{color:#0b7285;}
+  .log-warn{color:#b7760a;}
+  .badge.neutral{background:#eef1f4;color:#667;}
+  .chg{font-size:11px;color:#555;margin-top:4px;line-height:1.4;}
+  .modes{display:flex;flex-direction:column;gap:8px;margin-top:12px;}
+  .mode-opt{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid #d6e8ee;border-radius:10px;background:#fff;cursor:pointer;font-size:13px;color:#555;line-height:1.4;}
+  .mode-opt:has(input:checked){border-color:#0b7285;background:#f0fbff;}
+  .mode-opt input{margin-top:3px;}
+  .mode-opt strong{color:#0b7285;}
   .hidden{display:none;}
   #result-box{margin-top:20px;padding:16px;border-radius:14px;font-weight:600;font-size:15px;text-align:center;}
   .result-ok{background:#e8f8f0;color:#1a7a4a;border:1px solid #a8e6c8;}
@@ -72,7 +80,17 @@
     <div class="num">2</div>
     <div class="step-body">
       <div class="step-title">Seleccionar archivo Excel</div>
-      <div class="step-desc">Usa la plantilla descargable. Las filas vacías se ignoran automáticamente.</div>
+      <div class="step-desc">Columnas: <strong>ID_Niño, Nombres, Fecha_Nacimiento, Sexo, Comunidad, Observaciones</strong> (fila 1 = encabezados, fila 2 = descripción, datos desde la fila 3). Las filas vacías se ignoran automáticamente.</div>
+      <div class="modes">
+        <label class="mode-opt">
+          <input type="radio" name="modo" value="omitir" checked>
+          <span><strong>Solo agregar nuevos</strong><br>Los niños cuyo ID ya existe se omiten; no se modifica nada.</span>
+        </label>
+        <label class="mode-opt">
+          <input type="radio" name="modo" value="actualizar">
+          <span><strong>Agregar nuevos y actualizar existentes</strong><br>Para los ID que ya existen se actualizan solo los campos que traen datos en el Excel. Las celdas vacías no borran nada. Antes de escribir verás qué cambia en cada niño.</span>
+        </label>
+      </div>
       <div class="drop-area" id="drop-area" onclick="document.getElementById('file-input').click()">
         <input type="file" id="file-input" accept=".xlsx,.xls">
         <div class="drop-icon">📂</div>
@@ -89,11 +107,12 @@
       <table id="preview-table">
         <thead><tr>
           <th>#</th><th>ID_Niño</th><th>Nombres</th><th>Fecha_Nacimiento</th>
-          <th>Sexo</th><th>Comunidad</th><th>Observaciones</th><th>Estado</th>
+          <th>Sexo</th><th>Comunidad</th><th>Observaciones</th><th>Acción</th><th>Estado</th>
         </tr></thead>
         <tbody id="preview-body"></tbody>
       </table>
     </div>
+    <div id="check-msg" style="margin-top:12px;"></div>
     <div style="margin-top:16px;">
       <button class="btn btn-primary" id="btn-import" onclick="iniciarImportacion()">⬆ Importar a Firebase</button>
       <button class="btn btn-sec" onclick="resetear()">✕ Cancelar</button>
@@ -134,7 +153,15 @@ const auth=firebase.auth();
 auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
 
 let sesionActiva=false;
+let emailSesion='';
 let filas=[];
+let existentes={};        // ID_Niño -> {docId, data}  (niños que ya están en Firestore)
+let existentesOk=false;   // true cuando se pudo cargar la lista de niños existentes
+let comunidadesSet=null;  // nombres de comunidades registradas (null = no se pudieron cargar)
+
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+// normaliza para comparar nombres (sin tildes, sin mayúsculas)
+function norm(s){return String(s==null?'':s).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');}
 
 // ── Login con Google (método nativo de Firebase — usa el Client ID correcto del proyecto) ──
 function iniciarSesionGoogle(){
@@ -156,15 +183,33 @@ function iniciarSesionGoogle(){
     });
 }
 
-function mostrarSesion(email){
-  sesionActiva=true;
+async function mostrarSesion(email){
+  if(sesionActiva && emailSesion===email) return; // popup y onAuthStateChanged pueden disparar ambos
+  sesionActiva=true; emailSesion=email;
   document.getElementById('user-email').textContent=email;
   document.getElementById('user-info').classList.remove('hidden');
   document.getElementById('g-btn').style.display='none';
   log('info','Sesión iniciada como '+email);
-  // habilitar import si ya hay filas válidas cargadas
-  const validas=filas.filter(f=>f.valid).length;
-  if(validas>0) document.getElementById('btn-import').disabled=false;
+  await cargarExistentes();
+  revalidar();
+}
+
+// Carga los niños que ya están en Firestore (para saber cuáles se actualizan) y las comunidades válidas
+async function cargarExistentes(){
+  try{
+    const ns=await db.collection('Niños').get();
+    existentes={};
+    ns.forEach(d=>{const x=d.data(); existentes[String(x.ID_Niño||d.id).trim()]={docId:d.id,data:x};});
+    existentesOk=true;
+    log('info',Object.keys(existentes).length+' niños ya registrados');
+  }catch(e){
+    existentesOk=false;
+    log('err','No se pudo cargar la lista de niños: '+e.message);
+  }
+  try{
+    const cs=await db.collection('Comunidades').get();
+    comunidadesSet=new Set(cs.docs.map(d=>norm(d.data().Nombre)));
+  }catch(e){ comunidadesSet=null; }
 }
 
 // Detectar sesión existente al cargar
@@ -211,106 +256,219 @@ dropArea.addEventListener('drop',e=>{
   document.getElementById('file-input').dispatchEvent(new Event('change'));
 });
 
+// ── Modo de importación: omitir existentes / actualizar existentes ──
+function modo(){ return document.querySelector('input[name=modo]:checked').value; }
+document.querySelectorAll('input[name=modo]').forEach(r=>r.addEventListener('change',revalidar));
+
+// Campos actualizables: [campo en Firestore, clave de la fila, normalizador para comparar]
+const CAMPOS=[
+  ['Nombres','nombres',v=>String(v==null?'':v).trim()],
+  ['Fecha_Nacimiento','fechaNac',v=>fmtFecha(v)||String(v==null?'':v).trim()],
+  ['Sexo','sexo',v=>String(v==null?'':v).trim().toUpperCase()],
+  ['Comunidad','comunidad',v=>String(v==null?'':v).trim()],
+  ['Observaciones','obs',v=>String(v==null?'':v).trim()],
+];
+
+// Compara la fila del Excel con lo guardado. Las celdas vacías NO cuentan: nunca borran datos.
+function diffCampos(f,data){
+  const valores={}, txt=[];
+  CAMPOS.forEach(([campo,key,normal])=>{
+    const nuevo=f[key];
+    if(!nuevo) return;
+    const actual=normal(data[campo]);
+    if(nuevo!==actual){
+      valores[campo]=nuevo;
+      txt.push(campo+': '+(actual||'(vacío)')+' → '+nuevo);
+    }
+  });
+  return {valores,txt};
+}
+
+function validarFormato(f,errs){
+  if(f.fechaRaw && !f.fechaNac) errs.push('Fecha inválida');
+  if(f.sexo && f.sexo!=='M' && f.sexo!=='F') errs.push('Sexo debe ser M o F');
+}
+function validarCompleto(f,errs){
+  if(!f.nombres) errs.push('Nombre vacío');
+  if(!f.fechaNac) errs.push('Fecha inválida');
+  if(f.sexo!=='M'&&f.sexo!=='F') errs.push('Sexo debe ser M o F');
+  if(!f.comunidad) errs.push('Comunidad vacía');
+}
+
 function procesarFilas(raw){
   filas=[];
-  const tbody=document.getElementById('preview-body');
-  tbody.innerHTML='';
-  let errores=0;
-
   raw.forEach((fila,i)=>{
     // ignorar filas completamente vacías
     if(fila.every(c=>!c||String(c).trim()==='')) return;
+    filas.push({
+      _row:i+1,
+      id:String(fila[0]||'').trim(),
+      nombres:String(fila[1]||'').trim(),
+      fechaRaw:String(fila[2]==null?'':fila[2]).trim(),
+      fechaNac:fmtFecha(fila[2]),
+      sexo:String(fila[3]||'').trim().toUpperCase(),
+      comunidad:String(fila[4]||'').trim(),
+      obs:String(fila[5]||'').trim(),
+    });
+  });
+  revalidar();
+}
 
-    const id=String(fila[0]||'').trim();
-    const nombres=String(fila[1]||'').trim();
-    const fechaNac=fmtFecha(fila[2]);
-    const sexo=String(fila[3]||'').trim().toUpperCase();
-    const comunidad=String(fila[4]||'').trim();
-    const obs=String(fila[5]||'').trim();
+// Decide qué pasará con cada fila (nuevo / actualizar / sin cambios / omitir) y la muestra en la vista previa.
+// Se vuelve a llamar al iniciar sesión y al cambiar el modo.
+function revalidar(){
+  if(!filas.length) return;
+  const m=modo();
+  const tbody=document.getElementById('preview-body');
+  tbody.innerHTML='';
+  const vistos=new Set();
+  const n={nuevo:0,actualizar:0,sin_cambios:0,omitir:0,pendiente:0,err:0,comunidad:0};
 
+  filas.forEach(f=>{
     const errs=[];
-    if(!id) errs.push('ID vacío');
-    if(!nombres) errs.push('Nombre vacío');
-    if(!fechaNac) errs.push('Fecha inválida');
-    if(sexo!=='M'&&sexo!=='F') errs.push('Sexo debe ser M o F');
-    if(!comunidad) errs.push('Comunidad vacía');
-    if(errores>0) errores++;
+    f.cambios={}; f.cambiosTxt=[]; f.aviso='';
+    if(!f.id) errs.push('ID vacío');
+    else if(vistos.has(f.id)) errs.push('ID repetido en el archivo');
+    vistos.add(f.id);
 
-    const valid=errs.length===0;
-    if(!valid) errores++;
+    const ex=existentesOk?existentes[f.id]:null;
+    if(ex && m==='omitir'){
+      f.accion='omitir';
+    }else if(ex){                         // ya existe y se actualiza: solo se validan los campos que vienen
+      validarFormato(f,errs);
+      f.accion='sin_cambios';
+      if(!errs.length){
+        const d=diffCampos(f,ex.data);
+        f.cambios=d.valores; f.cambiosTxt=d.txt;
+        if(d.txt.length) f.accion='actualizar';
+      }
+    }else if(existentesOk){               // no existe: niño nuevo, todos los campos son obligatorios
+      validarCompleto(f,errs);
+      f.accion='nuevo';
+    }else if(m==='omitir'){               // sin lista de existentes: se decide al importar (como antes)
+      validarCompleto(f,errs);
+      f.accion='pendiente';
+    }else{
+      validarFormato(f,errs);
+      f.accion='pendiente';
+    }
 
-    filas.push({id,nombres,fechaNac,sexo,comunidad,obs,valid,errs});
+    f.valid=errs.length===0;
+    f.errs=errs;
+    if(!f.valid) n.err++; else n[f.accion]++;
+    if(f.valid && comunidadesSet && f.comunidad
+       && (f.accion==='nuevo' || (f.accion==='actualizar' && f.cambios.Comunidad))
+       && !comunidadesSet.has(norm(f.comunidad))){
+      f.aviso='Comunidad no registrada'; n.comunidad++;
+    }
+
+    const v=x=>x?esc(x):'—';
+    let accion;
+    if(f.accion==='nuevo') accion='<span class="badge ok">Nuevo</span>';
+    else if(f.accion==='actualizar') accion='<span class="badge warn">Actualizar</span><div class="chg">'+f.cambiosTxt.map(esc).join('<br>')+'</div>';
+    else if(f.accion==='sin_cambios') accion='<span class="badge neutral">Sin cambios</span>';
+    else if(f.accion==='omitir') accion='<span class="badge neutral">Ya existe — se omite</span>';
+    else accion='<span class="badge neutral">—</span>';
+    if(f.aviso) accion+='<div class="chg" style="color:#b7760a;">⚠ '+esc(f.aviso)+'</div>';
 
     const tr=document.createElement('tr');
     tr.innerHTML=`
-      <td>${i+1}</td>
-      <td>${id}</td>
-      <td>${nombres}</td>
-      <td>${fechaNac||fila[2]}</td>
-      <td>${sexo}</td>
-      <td>${comunidad}</td>
-      <td>${obs||'—'}</td>
-      <td>${valid?'<span class="badge ok">✓ Ok</span>':'<span class="badge err" title="'+errs.join(', ')+'">✗ '+errs[0]+'</span>'}</td>
+      <td>${f._row}</td>
+      <td>${v(f.id)}</td>
+      <td>${v(f.nombres)}</td>
+      <td>${v(f.fechaNac||f.fechaRaw)}</td>
+      <td>${v(f.sexo)}</td>
+      <td>${v(f.comunidad)}</td>
+      <td>${v(f.obs)}</td>
+      <td>${accion}</td>
+      <td>${f.valid?'<span class="badge ok">✓ Ok</span>':'<span class="badge err" title="'+esc(errs.join(', '))+'">✗ '+esc(errs[0])+'</span>'}</td>
     `;
     tbody.appendChild(tr);
   });
 
-  const validas=filas.filter(f=>f.valid).length;
-  document.getElementById('preview-count').textContent=
-    `${filas.length} filas encontradas — ${validas} válidas${errores?' — ⚠ '+errores+' con errores':''}`;
+  let resumen;
+  if(existentesOk) resumen=`${filas.length} filas — ${n.nuevo} nuevos, ${n.actualizar} por actualizar, ${n.sin_cambios} sin cambios, ${n.omitir} ya existentes (se omiten)`;
+  else resumen=`${filas.length} filas — ${filas.length-n.err} válidas`;
+  if(n.err) resumen+=` — ⚠ ${n.err} con errores`;
+  document.getElementById('preview-count').textContent=resumen;
+
+  const msgs=[];
+  if(!sesionActiva) msgs.push('<span class="badge warn">Inicia sesión para ver cuáles niños ya existen</span>');
+  else if(!existentesOk && m==='actualizar') msgs.push('<span class="badge err">No se pudo cargar la lista de niños, así que no es posible actualizar. Recarga la página.</span>');
+  if(n.comunidad) msgs.push(`<span class="badge warn">⚠ ${n.comunidad} fila(s) con una comunidad que no está en la lista de Comunidades</span>`);
+  document.getElementById('check-msg').innerHTML=msgs.join(' ');
+
+  const importables=filas.filter(f=>f.valid&&(f.accion==='nuevo'||f.accion==='actualizar'||f.accion==='pendiente')).length;
+  const btn=document.getElementById('btn-import');
+  btn.disabled=!sesionActiva||(m==='actualizar'&&!existentesOk)||importables===0;
+  btn.title=!sesionActiva?'Debes iniciar sesión primero':(importables===0?'No hay filas para importar':'');
   document.getElementById('preview-section').classList.remove('hidden');
-  document.getElementById('btn-import').disabled=validas===0||!sesionActiva;
-  if(!sesionActiva) document.getElementById('btn-import').title='Debes iniciar sesión primero';
 }
 
+// true si y/m/d es una fecha real del calendario (rechaza 31/02, mes 13, etc.)
+function fechaReal(y,m,d){
+  const dt=new Date(Date.UTC(y,m-1,d));
+  return dt.getUTCFullYear()===y && dt.getUTCMonth()===m-1 && dt.getUTCDate()===d;
+}
 function fmtFecha(val){
   if(!val) return '';
   const s=String(val).trim();
   // ya en formato AAAA-MM-DD
-  if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return fechaReal(+s.slice(0,4),+s.slice(5,7),+s.slice(8,10))?s:'';
   // date object de SheetJS
   if(val instanceof Date && !isNaN(val)){
     return val.toISOString().slice(0,10);
   }
   // dd/mm/aaaa
   const m=s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-  if(m) return `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+  if(m) return fechaReal(+m[3],+m[2],+m[1]) ? `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}` : '';
   return '';
 }
 
 // ── Importar a Firestore ──
 async function iniciarImportacion(){
   if(!sesionActiva){alert('Inicia sesión primero');return;}
-  const validas=filas.filter(f=>f.valid);
-  if(!validas.length){alert('No hay filas válidas');return;}
+  const trabajo=filas.filter(f=>f.valid&&(f.accion==='nuevo'||f.accion==='actualizar'||f.accion==='pendiente'));
+  if(!trabajo.length){alert('No hay filas para importar');return;}
+  const nAct=trabajo.filter(f=>f.accion==='actualizar').length;
+  const nNue=trabajo.length-nAct;
+  if(nAct && !confirm(`Se actualizarán ${nAct} niño(s) que ya existen`+(nNue?` y se agregarán ${nNue} nuevo(s)`:'')+'.\n\n¿Continuar?')) return;
 
   document.getElementById('preview-section').classList.add('hidden');
   document.getElementById('progress-section').classList.remove('hidden');
 
-  let ok=0, skip=0, err=0;
-  for(let i=0;i<validas.length;i++){
-    const f=validas[i];
-    const pct=Math.round((i/validas.length)*100);
+  let ok=0, upd=0, skip=filas.filter(f=>f.valid&&f.accion==='omitir').length, err=0;
+  for(let i=0;i<trabajo.length;i++){
+    const f=trabajo[i];
+    const pct=Math.round((i/trabajo.length)*100);
     document.getElementById('prog-bar').style.width=pct+'%';
-    document.getElementById('prog-txt').textContent=`${i+1} / ${validas.length}`;
+    document.getElementById('prog-txt').textContent=`${i+1} / ${trabajo.length}`;
     try{
-      const docRef=db.collection('Niños').doc(f.id);
-      const existe=await docRef.get();
-      if(existe.exists){
-        log('warn',`⚠ ${f.id} (${f.nombres}) — ya existe, se omite`);
-        skip++;
+      if(f.accion==='actualizar'){
+        // solo se escriben los campos que cambian; Activo y el resto de campos no se tocan
+        const ex=existentes[f.id];
+        await db.collection('Niños').doc(ex.docId).update(f.cambios);
+        log('ok',`✎ ${f.id} (${f.nombres||ex.data.Nombres||''}) — ${f.cambiosTxt.join(' | ')}`);
+        upd++;
       } else {
-        await docRef.set({
-          ID_Niño: f.id,
-          Nombres: f.nombres,
-          Fecha_Nacimiento: f.fechaNac,
-          Sexo: f.sexo,
-          Comunidad: f.comunidad,
-          Observaciones: f.obs,
-          Activo: true,
-        });
-        log('ok',`✓ ${f.id} — ${f.nombres}`);
-        ok++;
+        const docRef=db.collection('Niños').doc(f.id);
+        const existe=await docRef.get();
+        if(existe.exists){
+          log('warn',`⚠ ${f.id} (${f.nombres}) — ya existe, se omite`);
+          skip++;
+        } else {
+          await docRef.set({
+            ID_Niño: f.id,
+            Nombres: f.nombres,
+            Fecha_Nacimiento: f.fechaNac,
+            Sexo: f.sexo,
+            Comunidad: f.comunidad,
+            Observaciones: f.obs,
+            Activo: true,
+          });
+          log('ok',`✓ ${f.id} — ${f.nombres}`);
+          ok++;
+        }
       }
     }catch(e){
       log('err',`✗ ${f.id} — Error: ${e.message}`);
@@ -323,13 +481,15 @@ async function iniciarImportacion(){
 
   const resBox=document.getElementById('result-box');
   resBox.classList.remove('hidden');
+  const detalle=`${ok} nuevos, ${upd} actualizados, ${skip} omitidos (ya existían)`;
   if(err===0){
     resBox.className='result-ok';
-    resBox.textContent=`✅ Importación completa — ${ok} nuevos, ${skip} omitidos (ya existían)`;
+    resBox.textContent=`✅ Importación completa — ${detalle}`;
   } else {
     resBox.className='result-err';
-    resBox.textContent=`⚠ Finalizado con errores — ${ok} nuevos, ${skip} omitidos, ${err} errores (ver log)`;
+    resBox.textContent=`⚠ Finalizado con errores — ${detalle}, ${err} errores (ver log)`;
   }
+  await cargarExistentes(); // refresca la lista por si se sube otro archivo sin recargar
 }
 
 function log(tipo, msg){

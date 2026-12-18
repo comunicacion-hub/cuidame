@@ -76,7 +76,7 @@
     <div class="num">2</div>
     <div class="step-body">
       <div class="step-title">Seleccionar archivo Excel</div>
-      <div class="step-desc">Columnas: <strong>ID_Niño, Fecha, Peso_kg, Talla_cm, Tipo_Actividad, Observaciones</strong> (fila 1 = encabezados, fila 2 = descripción, datos desde la fila 3). Cada fila es una medición (un niño puede tener varias). Puedes subir el histórico completo: las mediciones que ya están registradas (mismo niño y misma fecha) no se duplican.</div>
+      <div class="step-desc">Columnas: <strong>ID_Niño, Fecha, Peso_kg, Talla_cm, Tipo_Actividad, Observaciones</strong> (fila 1 = encabezados, fila 2 = descripción, datos desde la fila 3). Cada fila es una medición (un niño puede tener varias). Puedes subir el histórico completo: las mediciones que ya están registradas (mismo niño y misma fecha) no se duplican.<br>También puedes subir directamente el archivo <strong>“Descargar datos de la última brigada”</strong> (todas sus hojas): como no trae ID_Niño, cada niño se busca en la app por nombre y fecha de nacimiento, y la vista previa muestra con quién se emparejó.</div>
       <div class="modes">
         <label class="mode-opt">
           <input type="radio" name="modo" value="omitir" checked>
@@ -148,6 +148,7 @@ let sesionActiva=false;
 let userEmail='';
 let filas=[];
 let ninosExistentes={};   // ID_Niño -> Nombres
+let ninosInfo={};         // ID_Niño -> {Nombres, Fecha_Nacimiento, Activo}  (para emparejar por nombre)
 let maxMedNum=0;          // mayor número de ID_Medicion existente
 let medPorClave={};       // "ID_Niño|AAAA-MM-DD" -> [{docId, data}]  mediciones ya registradas
 let datosOk=false;        // true cuando se pudieron cargar niños y mediciones
@@ -184,7 +185,8 @@ async function cargarNinos(){
   try{
     const ns=await db.collection('Niños').get();
     ninosExistentes={};
-    ns.forEach(d=>{const x=d.data(); ninosExistentes[String(x.ID_Niño||d.id).trim()]= x.Nombres||'(sin nombre)';});
+    ninosInfo={};
+    ns.forEach(d=>{const x=d.data(); const id=String(x.ID_Niño||d.id).trim(); ninosExistentes[id]= x.Nombres||'(sin nombre)'; ninosInfo[id]={Nombres:x.Nombres||'',Fecha_Nacimiento:fmtFecha(x.Fecha_Nacimiento)||String(x.Fecha_Nacimiento||''),Activo:x.Activo};});
     log('info',Object.keys(ninosExistentes).length+' niños cargados para validación');
     const ms=await db.collection('Mediciones').get();
     maxMedNum=0; medPorClave={};
@@ -221,7 +223,8 @@ document.getElementById('file-input').addEventListener('change', e=>{
   const reader=new FileReader();
   reader.onload=ev=>{
     const data=new Uint8Array(ev.target.result);
-    const wb=XLSX.read(data,{type:'array',cellDates:true});
+    const wb=XLSX.read(data,{type:'array'});
+    if(esReporteBrigada(wb)){ procesarReporteBrigada(wb); return; }
     const ws=wb.Sheets[wb.SheetNames[0]];
     const raw=XLSX.utils.sheet_to_json(ws,{header:1,range:2,raw:false,defval:''});
     procesarFilas(raw);
@@ -242,6 +245,69 @@ dropArea.addEventListener('drop',e=>{
 // ── Modo: solo agregar nuevas / agregar y corregir las ya registradas ──
 function modo(){ return document.querySelector('input[name=modo]:checked').value; }
 document.querySelectorAll('input[name=modo]').forEach(r=>r.addEventListener('change',revalidar));
+
+// ── Formato "Descargar datos de la última brigada": una hoja por comunidad, sin ID_Niño ──
+// Encabezados en la fila 1 (Nombre del niño/a, Fecha nacimiento, Fecha brigada, Peso (kg), Talla (cm)…).
+// El niño se busca en la app por nombre y fecha de nacimiento.
+function normTxt(s){return String(s==null?'':s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9ñ ]/g,' ').replace(/\s+/g,' ').trim();}
+function colsBrigada(ws){
+  const hdr=(XLSX.utils.sheet_to_json(ws,{header:1,range:0,defval:''})[0]||[]).map(normTxt);
+  const c=pref=>hdr.findIndex(h=>h.startsWith(pref));
+  const cols={nombre:c('nombre del nino'),nac:c('fecha nacimiento'),fecha:c('fecha brigada'),peso:c('peso'),talla:c('talla'),hoja:c('pestana de origen'),fila:c('fila original')};
+  return (cols.nombre>=0&&cols.nac>=0&&cols.fecha>=0&&cols.peso>=0&&cols.talla>=0)?cols:null;
+}
+function esReporteBrigada(wb){ return wb.SheetNames.some(n=>colsBrigada(wb.Sheets[n])); }
+// fecha desde celda: número de serie de Excel (sin problemas de zona horaria) o texto dd/mm/aaaa
+function fechaCelda(v){
+  if(typeof v==='number'&&v>0){ const d=XLSX.SSF.parse_date_code(v); return d&&fechaReal(d.y,d.m,d.d)?`${d.y}-${String(d.m).padStart(2,'0')}-${String(d.d).padStart(2,'0')}`:''; }
+  return fmtFecha(v);
+}
+function procesarReporteBrigada(wb){
+  filas=[];
+  wb.SheetNames.forEach(nombreHoja=>{
+    const ws=wb.Sheets[nombreHoja], cols=colsBrigada(ws); if(!cols) return;
+    const raw=XLSX.utils.sheet_to_json(ws,{header:1,range:1,raw:true,defval:''});
+    raw.forEach((fila,i)=>{
+      if(!String(fila[cols.nombre]||'').trim()) return;
+      const hoja=cols.hoja>=0&&fila[cols.hoja]?String(fila[cols.hoja]).trim():nombreHoja;
+      filas.push({
+        _row: hoja+' '+(cols.fila>=0&&fila[cols.fila]!==''?'fila '+fila[cols.fila]:'#'+(i+1)),
+        porNombre:true,
+        nombreExcel:String(fila[cols.nombre]).replace(/\s+/g,' ').trim(),
+        nacExcel:fechaCelda(fila[cols.nac]),
+        idNino:'',
+        fecha:fechaCelda(fila[cols.fecha]),
+        peso:numDec(fila[cols.peso]),
+        talla:numDec(fila[cols.talla]),
+        actividadRaw:'', actividad:'Brigada de salud', obs:'',
+      });
+    });
+  });
+  log('info','Reporte de brigada: '+filas.length+' niños leídos; se buscarán en la app por nombre y fecha de nacimiento');
+  revalidar();
+}
+// Busca el niño en la app: nombre exacto (sin tildes ni mayúsculas) y fecha de nacimiento.
+// Si el nombre no coincide exacto, acepta una coincidencia aproximada solo si la fecha de nacimiento es la misma.
+function buscarNino(f){
+  const key=normTxt(f.nombreExcel), ids=Object.keys(ninosInfo);
+  let cand=ids.filter(id=>normTxt(ninosInfo[id].Nombres)===key);
+  if(cand.length>1){ const c2=cand.filter(id=>ninosInfo[id].Fecha_Nacimiento===f.nacExcel); if(c2.length===1) cand=c2; else return {err:'Hay '+cand.length+' niños con ese nombre en la app'}; }
+  if(cand.length===1){
+    const n=ninosInfo[cand[0]], avisos=[];
+    if(f.nacExcel && n.Fecha_Nacimiento && n.Fecha_Nacimiento!==f.nacExcel) avisos.push('Fecha de nacimiento distinta (app: '+n.Fecha_Nacimiento+', Excel: '+f.nacExcel+')');
+    return {id:cand[0],avisos};
+  }
+  if(!f.nacExcel) return {err:'No se encontró en la app'};
+  const tk=new Set(key.split(' '));
+  const aprox=ids.filter(id=>{
+    if(ninosInfo[id].Fecha_Nacimiento!==f.nacExcel) return false;
+    const t2=normTxt(ninosInfo[id].Nombres).split(' ').filter(Boolean);
+    const comunes=t2.filter(t=>tk.has(t)).length;
+    return comunes>=Math.min(3,t2.length,tk.size) && comunes>=2;
+  });
+  if(aprox.length===1) return {id:aprox[0],avisos:['Coincidencia aproximada: en la app se llama "'+ninosInfo[aprox[0]].Nombres+'"']};
+  return {err:aprox.length?'Varios niños posibles en la app':'No se encontró en la app (nombre y fecha de nacimiento)'};
+}
 
 function procesarFilas(raw){
   filas=[];
@@ -289,9 +355,16 @@ function revalidar(){
 
   filas.forEach(f=>{
     const errs=[];
-    f.cambios={}; f.cambiosTxt=[]; f.accion='pendiente';
-    if(!f.idNino) errs.push('ID_Niño vacío');
+    f.cambios={}; f.cambiosTxt=[]; f.accion='pendiente'; f.avisos=[];
+    if(f.porNombre && sesionActiva && datosOk){
+      const r=buscarNino(f); f.idNino=r.id||'';
+      if(r.err) errs.push(r.err); else f.avisos=r.avisos;
+      if(r.id && ninosInfo[r.id].Activo===false) f.avisos.push('Inactivo en la app');
+    }
+    if(f.porNombre && !(sesionActiva && datosOk)){ /* se empareja al iniciar sesión */ }
+    else if(!f.idNino){ if(!errs.length) errs.push('ID_Niño vacío'); }
     else if(sesionActiva && datosOk && !ninosExistentes[f.idNino]) { errs.push('Niño no existe'); sinNino++; }
+    if(f.porNombre && errs.some(e=>e.startsWith('No se encontró'))) sinNino++;
     if(!f.fecha) errs.push('Fecha inválida');
     if(f.peso==null||isNaN(f.peso)||f.peso<=0) errs.push('Peso inválido');
     if(f.talla==null||isNaN(f.talla)||f.talla<=0) errs.push('Talla inválida');
@@ -325,12 +398,14 @@ function revalidar(){
     else if(f.accion==='omitir') accion='<span class="badge neutral">Ya existe con otros valores — se omite</span>'+chg;
     else if(f.accion==='ambigua') accion='<span class="badge warn">Hay varias mediciones ese día — se omite</span>';
     else accion='<span class="badge neutral">—</span>';
+    if(f.avisos&&f.avisos.length) accion+='<div class="chg" style="color:#b7760a;">⚠ '+f.avisos.map(esc).join('<br>⚠ ')+'</div>';
 
-    const nombre = ninosExistentes[f.idNino] || (sesionActiva?'—':'(inicia sesión)');
+    let nombre = ninosExistentes[f.idNino] || (f.porNombre?f.nombreExcel:(sesionActiva?'—':'(inicia sesión)'));
+    if(f.porNombre && f.idNino && normTxt(ninosExistentes[f.idNino])!==normTxt(f.nombreExcel)) nombre+=' (Excel: '+f.nombreExcel+')';
     const tr=document.createElement('tr');
     tr.innerHTML=`
       <td>${f._row}</td>
-      <td>${esc(f.idNino)}</td>
+      <td>${f.idNino?esc(f.idNino):'—'}</td>
       <td style="font-size:12px;">${esc(nombre)}</td>
       <td>${f.fecha||'—'}</td>
       <td>${f.peso!=null&&!isNaN(f.peso)?f.peso:'—'}</td>
@@ -355,7 +430,9 @@ function revalidar(){
   } else if(!datosOk){
     msgs.push('<span class="badge err">No se pudieron cargar los datos actuales. Recarga la página.</span>');
   } else if(sinNino>0){
-    msgs.push(`<span class="badge err">⚠ ${sinNino} mediciones apuntan a niños que no existen. Revisa el ID_Niño o impórtalos primero en <a href="../datos/">Importar Niños</a>.</span>`);
+    msgs.push(filas.some(f=>f.porNombre)
+      ? `<span class="badge err">⚠ ${sinNino} niño(s) no se encontraron en la app por nombre y fecha de nacimiento. Revisa cómo están escritos en la app, o regístralos primero en <a href="../datos/">Importar Niños</a>.</span>`
+      : `<span class="badge err">⚠ ${sinNino} mediciones apuntan a niños que no existen. Revisa el ID_Niño o impórtalos primero en <a href="../datos/">Importar Niños</a>.</span>`);
   } else {
     msgs.push('<span class="badge ok">✓ Todos los ID_Niño existen</span>');
   }
